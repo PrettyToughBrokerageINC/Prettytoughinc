@@ -1,0 +1,299 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'kristalgonzinhandy9@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidTrade(trade) {
+      return trade in [
+        'General Labor',
+        'Carpentry',
+        'Roofing',
+        'Electrical',
+        'Plumbing',
+        'Welding',
+        'Concrete',
+        'HVAC',
+        'Painting',
+        'Heavy Equipment'
+      ];
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWorkerProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'trade', 'location', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'trade', 'location', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.trade is string && isValidTrade(data.trade) &&
+        data.location is string && data.location.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedJob(data) {
+      return data.keys().hasAll(['jobId', 'savedAt']) &&
+        data.keys().hasOnly(['jobId', 'savedAt']) &&
+        isValidId(data.jobId) &&
+        data.savedAt is timestamp;
+    }
+
+    function isValidJob(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'trade', 'city', 'pay', 'date', 'hours',
+          'slots', 'requirements', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'trade', 'city', 'pay', 'date', 'hours',
+          'slots', 'requirements', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.trade is string && isValidTrade(data.trade) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
+        data.pay is number && data.pay >= 1 && data.pay <= 5000 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.hours is string && data.hours.size() >= 3 && data.hours.size() <= 60 &&
+        data.slots is int && data.slots >= 0 && data.slots <= 500 &&
+        data.requirements is string && data.requirements.size() >= 2 && data.requirements.size() <= 500 &&
+        data.status in ['open', 'closed'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'id', 'jobId', 'workerId', 'workerName', 'jobTitle', 'trade',
+          'city', 'pay', 'date', 'hours', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'jobId', 'workerId', 'workerName', 'jobTitle', 'trade',
+          'city', 'pay', 'date', 'hours', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.jobId) &&
+        isValidId(data.workerId) &&
+        data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 100 &&
+        data.jobTitle is string && data.jobTitle.size() >= 2 && data.jobTitle.size() <= 120 &&
+        data.trade is string && isValidTrade(data.trade) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
+        data.pay is number && data.pay >= 1 && data.pay <= 5000 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.hours is string && data.hours.size() >= 3 && data.hours.size() <= 60 &&
+        data.status in ['Upcoming', 'Completed', 'Cancelled'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Match Blocks
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdmin(incoming()) &&
+        incoming().uid == adminId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+
+    match /workers/{workerId} {
+      allow get: if isSignedIn() && isValidId(workerId) && (isOwner(workerId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(workerId) &&
+        isOwner(workerId) &&
+        isValidWorkerProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(workerId) &&
+        isValidWorkerProfile(incoming()) &&
+        (isOwner(workerId) || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'trade', 'location', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(workerId);
+
+      match /saved/{jobId} {
+        allow get: if isSignedIn() && isValidId(workerId) && isValidId(jobId) && isOwner(workerId);
+        allow list: if isSignedIn() && isValidId(workerId) && isOwner(workerId);
+        allow create: if isVerifiedUser() &&
+          isValidId(workerId) &&
+          isValidId(jobId) &&
+          isOwner(workerId) &&
+          isValidSavedJob(incoming()) &&
+          incoming().jobId == jobId &&
+          incoming().savedAt == request.time &&
+          exists(/databases/$(database)/documents/jobs/$(jobId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() &&
+          isValidId(workerId) &&
+          isValidId(jobId) &&
+          isOwner(workerId);
+      }
+    }
+
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId) && (existing().status == 'open' || isAdmin());
+      allow list: if resource.data.status == 'open' || isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(jobId) &&
+        isValidJob(incoming()) &&
+        incoming().id == jobId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(jobId) &&
+        isValidJob(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'trade', 'city', 'pay', 'date', 'hours', 'slots', 'requirements', 'status', 'updatedAt'
+          ])) ||
+          (
+            // Action: Worker Books Shift (new booking or re-booking a cancelled shift)
+            existing().status == 'open' &&
+            existing().slots > 0 &&
+            incoming().slots == existing().slots - 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['slots', 'updatedAt']) && (
+              (
+                !exists(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid))
+              ) || (
+                exists(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)) &&
+                get(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)).data.status == 'Cancelled' &&
+                getAfter(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)).data.status == 'Upcoming'
+              )
+            )
+          ) ||
+          (
+            // Action: Worker Cancels Upcoming Shift (status -> Cancelled or doc deleted)
+            incoming().slots == existing().slots + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['slots', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)) &&
+            get(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)).data.status == 'Upcoming' && (
+              !existsAfter(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)) ||
+              getAfter(/databases/$(database)/documents/bookings/$(jobId + '_' + request.auth.uid)).data.status == 'Cancelled'
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(jobId);
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() && isValidId(bookingId) && (
+        existing().workerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.workerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().id == bookingId &&
+        incoming().workerId == request.auth.uid &&
+        bookingId == incoming().jobId + '_' + request.auth.uid &&
+        incoming().status == 'Upcoming' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/jobs/$(incoming().jobId)) &&
+        get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.status == 'open' &&
+        get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.slots > 0 &&
+        incoming().pay == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.pay &&
+        incoming().jobTitle == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.title &&
+        incoming().trade == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.trade &&
+        incoming().city == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.city &&
+        incoming().date == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.date &&
+        incoming().hours == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.hours &&
+        getAfter(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.slots ==
+          get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.slots - 1;
+      allow update: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().jobId == existing().jobId &&
+        incoming().workerId == existing().workerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && (
+          isAdmin() ||
+          (
+            // Worker cancels Upcoming shift -> Cancelled
+            existing().workerId == request.auth.uid &&
+            existing().status == 'Upcoming' &&
+            incoming().status == 'Cancelled' && (
+              !exists(/databases/$(database)/documents/jobs/$(existing().jobId)) ||
+              getAfter(/databases/$(database)/documents/jobs/$(existing().jobId)).data.slots ==
+                get(/databases/$(database)/documents/jobs/$(existing().jobId)).data.slots + 1
+            )
+          ) ||
+          (
+            // Worker re-books Cancelled shift -> Upcoming
+            existing().workerId == request.auth.uid &&
+            existing().status == 'Cancelled' &&
+            incoming().status == 'Upcoming' &&
+            exists(/databases/$(database)/documents/jobs/$(existing().jobId)) &&
+            get(/databases/$(database)/documents/jobs/$(existing().jobId)).data.status == 'open' &&
+            get(/databases/$(database)/documents/jobs/$(existing().jobId)).data.slots > 0 &&
+            getAfter(/databases/$(database)/documents/jobs/$(existing().jobId)).data.slots ==
+              get(/databases/$(database)/documents/jobs/$(existing().jobId)).data.slots - 1
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+  }
+}

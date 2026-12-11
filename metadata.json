@@ -1,0 +1,6 @@
+{
+  "name": "Pretty Tough Brokerage",
+  "description": "Work. Book. Build. Find daily construction jobs, book shifts by trade, and track your earnings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
